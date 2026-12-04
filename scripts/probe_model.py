@@ -131,8 +131,8 @@ def quotas(region: str, model_name: str | None) -> None:
     print("|---|---|---|")
     for code in sorted(applied.keys() | default.keys(), key=lambda c: (applied.get(c) or default[c])["QuotaName"]):
         q = applied.get(code) or default[code]
-        a = f"{applied[code]['Value']:,.0f}" if code in applied else "default"
-        d = f"{default[code]['Value']:,.0f}" if code in default else "?"
+        a = f"{applied[code]['Value']:,.0f}" if "Value" in applied.get(code, {}) else "?"
+        d = f"{default[code]['Value']:,.0f}" if "Value" in default.get(code, {}) else "?"
         print(f"| {q['QuotaName']} ({code}) | {a} | {d} |")
     print()
 
