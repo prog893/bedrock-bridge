@@ -5,14 +5,17 @@ Calls Bedrock directly (no bridge, no Claude Code) and prints a report:
 
   1. Control plane: the call preflight makes (GetInferenceProfile or
      GetFoundationModel), the catalog listings, input modalities.
-  2. Bridge tables: the model's current entries in context_windows.py and
+  2. Quotas: the model's per-minute and per-day Service Quotas in the
+     region, applied value next to the AWS default. An applied 0 throttles
+     every call.
+  3. Bridge tables: the model's current entries in context_windows.py and
      translate.py.
-  3. Converse: text at a small and a large maxTokens (reasoning models can
+  4. Converse: text at a small and a large maxTokens (reasoning models can
      spend a small budget before answering), system prompt, tool use and a
      tool-result round trip, temperature / topP / stopSequences, each
      reasoning_effort level plus "none" and an invalid value, an image in the
      user turn and inside a toolResult.
-  4. ConverseStream: event order, which blocks get a contentBlockStart, the
+  5. ConverseStream: event order, which blocks get a contentBlockStart, the
      first delta of each block (leading space), signatures, stop reason.
 
 Stops after the first Converse call when it fails, since every later call
@@ -67,7 +70,8 @@ def _user(text: str) -> list[dict]:
     return [{"role": "user", "content": [{"text": text}]}]
 
 
-def control_plane(bedrock: Any, model_id: str, base_id: str) -> None:
+def control_plane(bedrock: Any, model_id: str, base_id: str) -> str | None:
+    """Print the control-plane section; return the model's display name."""
     print("## Control plane\n")
     if is_inference_profile(model_id):
         listed = [
@@ -78,7 +82,7 @@ def control_plane(bedrock: Any, model_id: str, base_id: str) -> None:
         print(f"- ListInferenceProfiles lists {model_id}: {model_id in listed}")
         try:
             prof = bedrock.get_inference_profile(inferenceProfileIdentifier=model_id)
-            regions = sorted({m["modelArn"].split(":")[3] for m in prof.get("models", [])})
+            regions = sorted({m["modelArn"].split(":")[3] or "any (global)" for m in prof.get("models", [])})
             print(f"- GetInferenceProfile (preflight): OK, status {prof.get('status')}, routes to {', '.join(regions)}")
         except Exception as e:
             print(f"- GetInferenceProfile (preflight): FAIL {_err(e)}")
@@ -94,6 +98,42 @@ def control_plane(bedrock: Any, model_id: str, base_id: str) -> None:
         )
     except Exception as e:
         print(f"- GetFoundationModel: FAIL {_err(e)}")
+        fm = {}
+    print()
+    return fm.get("modelName")
+
+
+def quotas(region: str, model_name: str | None) -> None:
+    print("## Quotas\n")
+    if not model_name:
+        print("- skipped: GetFoundationModel gave no model name to match quota names against\n")
+        return
+    sq = boto3.client("service-quotas", region_name=region)
+
+    def matching(op: str) -> dict[str, dict]:
+        out = {}
+        for page in sq.get_paginator(op).paginate(ServiceCode="bedrock"):
+            for q in page["Quotas"]:
+                name = q["QuotaName"]
+                if name.lower().endswith(" " + model_name.lower()) and (" per minute " in name or " per day " in name):
+                    out[q["QuotaCode"]] = q
+        return out
+
+    try:
+        applied, default = matching("list_service_quotas"), matching("list_aws_default_service_quotas")
+    except Exception as e:
+        print(f"- FAIL {_err(e)}\n")
+        return
+    if not applied and not default:
+        print(f"- no quota name ends with {model_name!r}\n")
+        return
+    print("| quota | applied | AWS default |")
+    print("|---|---|---|")
+    for code in sorted(applied.keys() | default.keys(), key=lambda c: (applied.get(c) or default[c])["QuotaName"]):
+        q = applied.get(code) or default[code]
+        a = f"{applied[code]['Value']:,.0f}" if code in applied else "default"
+        d = f"{default[code]['Value']:,.0f}" if code in default else "?"
+        print(f"| {q['QuotaName']} ({code}) | {a} | {d} |")
     print()
 
 
@@ -226,7 +266,8 @@ def main() -> None:
     base_id = _PROFILE_PREFIX.sub("", args.model_id)
 
     print(f"# {args.model_id} in {args.region}\n")
-    control_plane(boto3.client("bedrock", region_name=args.region), args.model_id, base_id)
+    model_name = control_plane(boto3.client("bedrock", region_name=args.region), args.model_id, base_id)
+    quotas(args.region, model_name)
     bridge_tables(base_id)
     rt = boto3.client("bedrock-runtime", region_name=args.region)
     if not converse_probes(rt, args.model_id):
