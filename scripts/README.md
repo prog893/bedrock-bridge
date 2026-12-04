@@ -5,11 +5,13 @@ Dev-only tools. Not shipped with the installed package; run from a source checko
 | Script | Purpose |
 |--------|---------|
 | `e2e_grade.py` | Drive a model through the bridge to describe a known image, then score the output against `tests/fixtures/sample_01.annotation.md` using `claude -p` as an independent judge. Exits nonzero below the score threshold. |
+| `probe_model.py` | Everything the bridge needs to know about one model ID in one region: the preflight call and catalog listings, the model's current bridge-table entries, Converse probes (small and large maxTokens, tools, sampling fields, every `reasoning_effort` level, images) and the ConverseStream event shapes. Run it first when adding a model. |
 | `probe_tool_use.py` | Single-model raw Converse call to inspect how a given model emits `toolUse` blocks. Use when adding support for a new provider. |
 | `mirror-to-aws-samples.sh` | Copy tracked files into a local `aws-samples/sample-apj-sup-sa` checkout under `ai-coding-assistants/bedrock-bridge/`, dropping repo-root-only files and rewriting the README for the mirror. Does not commit or push. |
 
 ```bash
 ./.venv/bin/python scripts/e2e_grade.py --model moonshotai.kimi-k2.5
+./.venv/bin/python scripts/probe_model.py global.zai.glm-5.3 --region ap-northeast-1
 ./.venv/bin/python scripts/probe_tool_use.py minimax.minimax-m2.5
 ```
 
